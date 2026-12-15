@@ -249,6 +249,63 @@ check "gh-merge tick refuses a criterion that doesn't exist" test "$status" -ne 
 printf '## Context\nnothing\n' > "$GHM_DIR/body"
 status=0; ghm criteria 7 >/dev/null 2>&1 || status=$?
 check "gh-merge criteria exits 4 without acceptance criteria" test "$status" -eq 4
+
+# --- gh-merge merge: issues GitHub closes at the merge are reopened while a criterion is unchecked -------------
+# Stub state in $GHM_DIR: closing (numbers the PR closes), issue-<n>.body, issue-<n>.state, pr.state, reopened.log.
+# `pr merge` closes every closing issue, as GitHub does for a PR opened from a branch linked to its issue.
+cat > "$GHM_DIR/bin/gh" <<'STUB'
+#!/bin/sh
+json=""; prev=""; for a in "$@"; do [ "$prev" = --json ] && json=$a; prev=$a; done
+case "$1 $2" in
+  "repo view")
+    case "$json" in nameWithOwner|'') echo owner/name ;; rebaseMergeAllowed) echo true ;; *) echo false ;; esac ;;
+  "pr view")
+    case "$json" in
+      state) cat "$GHM_DIR/pr.state" ;;
+      mergeable) echo MERGEABLE ;;
+      mergeCommit) echo abc123 ;;
+      closingIssuesReferences) cat "$GHM_DIR/closing" ;;
+      *) echo "stub gh: unexpected pr view --json $json" >&2; exit 1 ;;
+    esac ;;
+  "pr merge")
+    echo MERGED > "$GHM_DIR/pr.state"
+    for i in $(cat "$GHM_DIR/closing"); do echo CLOSED > "$GHM_DIR/issue-$i.state"; done ;;
+  "issue view")
+    case "$json" in state) cat "$GHM_DIR/issue-$3.state" ;; *) cat "$GHM_DIR/issue-$3.body" ;; esac ;;
+  "issue reopen")
+    [ -e "$GHM_DIR/reopen.fail" ] && exit 1
+    echo OPEN > "$GHM_DIR/issue-$3.state"; echo "$3" >> "$GHM_DIR/reopened.log" ;;
+  *) echo "stub gh: unexpected $*" >&2; exit 1 ;;
+esac
+STUB
+echo OPEN > "$GHM_DIR/pr.state"
+printf '21\n22\n23\n24\n' > "$GHM_DIR/closing"
+printf '## Acceptance criteria\n- [x] one\n- [ ] two\n- [x] three\n- [ ] four\n' > "$GHM_DIR/issue-21.body"   # unfinished
+printf '## Acceptance criteria\n- [x] one\n- [x] two\n' > "$GHM_DIR/issue-22.body"                           # all checked
+printf '## Context\nno criteria here\n' > "$GHM_DIR/issue-23.body"                                            # no criteria
+printf '## Acceptance criteria\n- [ ] one\n' > "$GHM_DIR/issue-24.body"                                       # closed before
+for i in 21 22 23; do echo OPEN > "$GHM_DIR/issue-$i.state"; done
+echo CLOSED > "$GHM_DIR/issue-24.state"
+out="$(ghm merge 5 2>/dev/null)" || out="exit $?: $out"
+check "gh-merge merge merges" sh -c 'printf "%s\n" "$1" | grep -qx MERGED=5' _ "$out"
+check "gh-merge merge reopens an issue with unchecked criteria" test "$(cat "$GHM_DIR/issue-21.state")" = OPEN
+check "gh-merge merge names the unchecked criteria" sh -c 'printf "%s\n" "$1" | grep -qx "OPEN_CRITERIA_21=2 4"' _ "$out"
+check "gh-merge merge reports what it reopened" sh -c 'printf "%s\n" "$1" | grep -qx REOPENED=21' _ "$out"
+check "gh-merge merge leaves a fully checked issue closed" test "$(cat "$GHM_DIR/issue-22.state")" = CLOSED
+check "gh-merge merge leaves an issue without criteria closed" test "$(cat "$GHM_DIR/issue-23.state")" = CLOSED
+check "gh-merge merge doesn't reopen an issue that was already closed" test "$(cat "$GHM_DIR/issue-24.state")" = CLOSED
+check "gh-merge merge reopens only once" test "$(cat "$GHM_DIR/reopened.log")" = 21
+# A reopen that fails warns, and the merge still succeeds.
+echo OPEN > "$GHM_DIR/pr.state"; echo 21 > "$GHM_DIR/closing"; echo OPEN > "$GHM_DIR/issue-21.state"; touch "$GHM_DIR/reopen.fail"
+status=0; out="$(ghm merge 7 2>"$GHM_DIR/err")" || status=$?
+check "gh-merge merge succeeds when the reopen fails" test "$status" -eq 0
+check "gh-merge merge warns when the reopen fails" grep -q "couldn't reopen issue #21" "$GHM_DIR/err"
+check "gh-merge merge reports nothing reopened when the reopen fails" sh -c 'printf "%s\n" "$1" | grep -qx "REOPENED="' _ "$out"
+rm -f "$GHM_DIR/reopen.fail"
+# Nothing to guard: the PR closes no issue.
+echo OPEN > "$GHM_DIR/pr.state"; : > "$GHM_DIR/closing"
+out="$(ghm merge 6 2>/dev/null)" || out="exit $?: $out"
+check "gh-merge merge with no closing issue reports REOPENED empty" sh -c 'printf "%s\n" "$1" | grep -qx "REOPENED="' _ "$out"
 rm -rf "$GHM_DIR"
 
 if [ "$failures" -gt 0 ]; then

@@ -6,6 +6,10 @@
 #   gh-merge.sh tick     <issue> <n> [<n>...] # check off criteria N… in the issue body, then confirm on GitHub
 #   gh-merge.sh merge    <pr>                 # merge with a method the repo allows (rebase > squash > merge); keeps the branch
 #
+# `merge` also guards the issues the PR closes: GitHub closes them when the PR merges (a PR opened from a branch
+# linked to its issue closes it too, whatever its body says). Each one that was open and still has an unchecked
+# criterion is reopened with a comment and reported as REOPENED=<n…> and OPEN_CRITERIA_<n>=<numbers>.
+#
 # The issue is found in this order: the issues the PR closes (closingIssuesReferences), the "-<n>" suffix of a
 # gh-flow branch (<type>/<slug>-<n>), then a single "Refs #n" / "Closes #n" in the PR body or its commits.
 # `resolve` also reports whether the issue lists the PR's head branch or the PR under Development (LINKED=yes|no|unknown)
@@ -128,12 +132,49 @@ cmd_resolve() {
     "$r" "$pr" "$state" "$mergeable" "$head" "$base" "$issue" "$via" "$linked" "$auto_close" "https://github.com/$r/issues/$issue"
 }
 
+# Numbers of the issues in this repository that PR <pr> closes when it merges.
+closing_issues() {
+  gh pr view "$2" -R "$1" --json closingIssuesReferences \
+    -q ".closingIssuesReferences[] | select(.url | startswith(\"https://github.com/$1/issues/\")) | .number" | sort -un
+}
+
+# Numbers of the unchecked acceptance criteria of <issue>, space-separated (empty: all checked, or none listed).
+unchecked_criteria() {
+  body_of "$1" | awk -v TICK="" "$CRITERIA_AWK" | awk -F'\t' '$2 == "-" { printf "%s%s", sep, $1; sep = " " }'
+}
+
+# After the merge: reopen each issue that GitHub closed while it still has an unchecked criterion.
+reopen_unfinished() {
+  local r=$1 pr=$2 open_before=$3 i open state reopened=""
+  for i in $open_before; do
+    open="$(unchecked_criteria "$i")"
+    [ -n "$open" ] || continue
+    # GitHub closes linked issues as part of the merge; give a slow close a few seconds to show.
+    for _ in 1 2 3 4 5; do
+      state="$(gh issue view "$i" -R "$r" --json state -q .state)"
+      [ "$state" = CLOSED ] && break
+      sleep 2
+    done
+    printf 'OPEN_CRITERIA_%s=%s\n' "$i" "$open"
+    [ "$state" = CLOSED ] || continue
+    if gh issue reopen "$i" -R "$r" -c "Reopened by gh-merge: PR #$pr merged, but criteria $open are not checked yet." >/dev/null; then
+      reopened="$reopened $i"
+    else
+      info "warning: couldn't reopen issue #$i (criteria $open unchecked); reopen it by hand"
+    fi
+  done
+  printf 'REOPENED=%s\n' "${reopened# }"
+}
+
 cmd_merge() {
   need_number "${1:-}"
-  local pr=$1 r state mergeable method=""
+  local pr=$1 r state mergeable method="" i open_before=""
   r="$(repo)"
   state="$(gh pr view "$pr" -R "$r" --json state -q .state)"
   [ "$state" = OPEN ] || die "PR #$pr is $state, not OPEN" 5
+  for i in $(closing_issues "$r" "$pr"); do
+    [ "$(gh issue view "$i" -R "$r" --json state -q .state)" = OPEN ] && open_before="$open_before $i"
+  done
   # GitHub computes mergeability lazily; UNKNOWN turns into a real answer within a few seconds.
   for _ in 1 2 3 4 5 6; do
     mergeable="$(gh pr view "$pr" -R "$r" --json mergeable -q .mergeable)"
@@ -150,6 +191,7 @@ cmd_merge() {
   state="$(gh pr view "$pr" -R "$r" --json state -q .state)"
   [ "$state" = MERGED ] || die "PR #$pr is $state after the merge call (a merge queue or required review may hold it)"
   printf 'MERGED=%s\nMETHOD=%s\nSHA=%s\n' "$pr" "${method#--}" "$(gh pr view "$pr" -R "$r" --json mergeCommit -q .mergeCommit.oid)"
+  reopen_unfinished "$r" "$pr" "$open_before"
 }
 
 usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; }

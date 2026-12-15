@@ -22,7 +22,7 @@ Use the first path that exists: `.claude/skills/gh-merge/scripts/gh-merge.sh` (i
 | Find the issue | `bash GHM resolve [<pr>]` → `REPO PR STATE MERGEABLE HEAD BASE ISSUE ISSUE_VIA LINKED AUTO_CLOSE ISSUE_URL` |
 | List criteria | `bash GHM criteria <issue>` → one line per criterion: `N<TAB>x\|-<TAB>text` (`x` = already checked) |
 | Check off criteria | `bash GHM tick <issue> <n> [<n>…]` → edits only those `[ ]` → `[x]`, confirms on GitHub, prints `TICKED=` |
-| Merge | `bash GHM merge <pr>` → rebase > squash > merge (whatever the repo allows), never deletes the branch, prints `MERGED= METHOD= SHA=` |
+| Merge | `bash GHM merge <pr>` → rebase > squash > merge (whatever the repo allows), never deletes the branch, prints `MERGED= METHOD= SHA=`; then reopens each issue GitHub closed with criteria still unchecked: `OPEN_CRITERIA_<n>=` per such issue, `REOPENED=<n…>` |
 
 Exit codes: `2` issue ambiguous or missing · `4` no acceptance criteria · `5` PR not open or not mergeable.
 
@@ -41,7 +41,7 @@ Exit codes: `2` issue ambiguous or missing · `4` no acceptance criteria · `5` 
   doesn't block.
 - `AUTO_CLOSE=yes`: GitHub will close the issue when the PR merges. That happens when the PR says `Closes #n`, and
   also when it was opened from a branch linked to the issue: GitHub then moves the link from the branch to the PR.
-  Step 8 reopens the issue if criteria are still open.
+  `GHM merge` reopens it itself when criteria are still unchecked (step 8).
 - `STATE` not `OPEN`: stop and report.
 
 ### 2. Read the criteria
@@ -91,9 +91,12 @@ Be strict: "the code looks like it would" is not evidence when a test could prov
 
 ### 8. Close the issue — only when every criterion is checked
 - All criteria ticked: `gh issue close <issue> -c "All acceptance criteria met; merged in #<pr> (<sha>)."`.
-- Any ⏳ left: keep the issue open and comment which criteria wait for the deploy. If `AUTO_CLOSE=yes`, GitHub has
-  just closed it: `gh issue reopen <issue> -c "<which criteria wait for the deploy>"`. After the deploy, verify them,
-  tick them (`GHM tick`), update the tracker (To Verify → verified), and close the issue then.
+- Any ⏳ left: keep the issue open and comment which criteria wait for the deploy. GitHub closes every issue the PR
+  closes when it merges (`Closes #n`, or a PR opened from a branch linked to the issue, whatever its body says);
+  `GHM merge` reopens each one that still has unchecked criteria, with a comment, and prints `REOPENED=` and
+  `OPEN_CRITERIA_<n>=`. Check that the issue is open (`gh issue view <issue> --json state`); if `merge` warned that
+  it couldn't reopen it, reopen it by hand. After the deploy, verify the criteria, tick them (`GHM tick`), update
+  the tracker (To Verify → verified), and close the issue then.
 
 ### 9. Report to the user
 PR and issue links, merge method and SHA (or why it wasn't merged), each criterion with its verdict, what was ticked,
