@@ -31,6 +31,7 @@ Update this file after every meaningful change.
 
 ## Verification Log
 
+- 2026-12-15 — #10 / PR #11 (gh-merge): all 5 criteria met; `make check` and CI on macOS, Ubuntu, WSL pass after the SC2337 fix (https://github.com/jayamorin/dotfiles/issues/10#issuecomment-7733214764)
 - 2026-11-20 — #8 / PR #9 (gh-merge): the three merged chore branches had no commit missing from `main` (`git cherry`) and were deleted on GitHub and locally, with the two local branches of the archived repository; CI green on the PR. This PR's own branch is deleted right after its merge (criteria 1–2, checked on issue #8)
 - 2026-11-20 — #6 / PR #7 — 4 of 5 criteria met before the merge (gh-merge): `main` is the default and `master` is gone on GitHub (renamed, open PR #5 retargeted and merged into `main`); README → Update; the maintainer's checkout tracks `origin/main` with no local `master`; tracker. CI green on the PR (macOS, Ubuntu, WSL). Criterion 2 (CI on a push to `main`) waits for the merge's push run (To Verify)
 - 2026-11-20 — first push to `master` after PR #3: CI run 44755165034 passed on macOS, Ubuntu and WSL
