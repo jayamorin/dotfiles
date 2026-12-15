@@ -177,8 +177,8 @@ try_set_status() {
   local labels
   gh issue edit "$1" -R "$REPO" --add-label "$2" --remove-label "$3" >/dev/null 2>&1 || true
   labels="$(gh issue view "$1" -R "$REPO" --json labels --jq '.labels[].name' 2>/dev/null)" || return 1
-  printf '%s\n' "$labels" | grep -qxF "$2" || return 1
-  ! printf '%s\n' "$labels" | grep -qxF "$3"
+  grep -qxF "$2" <<< "$labels" || return 1
+  ! grep -qxF "$3" <<< "$labels"
 }
 
 # set_status <issue#> <add> <remove>, with retries. Returns non-zero if it never sticks.
@@ -209,7 +209,7 @@ remote_is_at() {
 record_branch_in_issue() {
   local num="$1" branch="$2" body tmpfile
   body="$(gh issue view "$num" -R "$REPO" --json body --jq '.body' 2>/dev/null || true)"
-  printf '%s' "$body" | grep -qF "Branch: \`$branch\`" && return 0
+  grep -qF "Branch: \`$branch\`" <<< "$body" && return 0
   info "updating issue #$num with development branch"
   tmpfile="$(mktemp)" || die "could not create temp file"
   printf '%s\n\n## Development\n\nBranch: `%s` (from `%s`)\n' "$body" "$branch" "$BASE" > "$tmpfile"
@@ -339,7 +339,7 @@ checkout_flow_branch() {
 }
 
 is_linked() {
-  gh issue develop "$1" -R "$REPO" --list 2>/dev/null | cut -f1 | grep -qxF "$2"
+  grep -qxF "$2" <<< "$(gh issue develop "$1" -R "$REPO" --list 2>/dev/null | cut -f1)"
 }
 
 # Make sure <branch> is listed under the issue's "Development" section. Never deletes anything.
@@ -613,7 +613,7 @@ cmd_check_msg() {
     Merge\ *|Revert\ *|fixup!\ *|squash!\ *|amend!\ *) exit 0 ;;
   esac
   local re="^(${LABELS// /|}): .+"
-  if ! printf '%s' "$first" | grep -Eq "$re"; then
+  if ! grep -Eq "$re" <<< "$first"; then
     printf 'commit-msg: subject must be "<type>: <summary>" (types: %s)\n  got: %s\n' "$LABELS" "$first" >&2
     exit 1
   fi

@@ -104,7 +104,7 @@ cmd_resolve() {
 
   if [ "$(printf '%s' "$closing" | grep -c .)" -eq 1 ]; then
     issue=$closing; via="closes"
-  elif printf '%s' "$head" | grep -qE -- '-[0-9]+$'; then
+  elif grep -qE -- '-[0-9]+$' <<< "$head"; then
     issue="$(printf '%s' "$head" | grep -oE '[0-9]+$')"; via="branch"
   else
     refs="$( { gh pr view "$pr" -R "$r" --json body -q .body; gh pr view "$pr" -R "$r" --json commits -q '.commits[].messageBody, .commits[].messageHeadline'; } \
@@ -121,12 +121,12 @@ cmd_resolve() {
   local owner=${r%%/*} name=${r#*/} linked
   linked="$(gh api graphql -f query='query($o:String!,$n:String!,$i:Int!){repository(owner:$o,name:$n){issue(number:$i){linkedBranches(first:50){nodes{ref{name}}}}}}' \
       -F o="$owner" -F n="$name" -F i="$issue" -q '.data.repository.issue.linkedBranches.nodes[].ref.name' 2>/dev/null)" \
-    && { printf '%s\n' "$linked" | grep -qxF -- "$head" && linked=yes || linked=no; } \
+    && { grep -qxF -- "$head" <<< "$linked" && linked=yes || linked=no; } \
     || linked=unknown
   # Once a PR is opened from a linked branch, GitHub moves the link to the PR: the branch leaves linkedBranches and
   # the issue becomes one of the PR's closing references, so merging the PR closes the issue automatically.
   local auto_close=no
-  printf '%s\n' "$closing" | grep -qxF -- "$issue" && { auto_close=yes; linked=yes; }
+  grep -qxF -- "$issue" <<< "$closing" && { auto_close=yes; linked=yes; }
 
   printf 'REPO=%s\nPR=%s\nSTATE=%s\nMERGEABLE=%s\nHEAD=%s\nBASE=%s\nISSUE=%s\nISSUE_VIA=%s\nLINKED=%s\nAUTO_CLOSE=%s\nISSUE_URL=%s\n' \
     "$r" "$pr" "$state" "$mergeable" "$head" "$base" "$issue" "$via" "$linked" "$auto_close" "https://github.com/$r/issues/$issue"
